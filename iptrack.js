@@ -16,7 +16,7 @@ const BEACONDB_REQUEST_TIMEOUT_MS = 8000;
 const TILE_CACHE_MAX_ENTRIES = 300;
 const TILE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const TILE_REQUEST_TIMEOUT_MS = 8000;
-const PLUGIN_USER_AGENT = 'MeshCentral-IPTrack/2.4.0 (+https://github.com/scpympc/MeshControl-IP-Track)';
+const PLUGIN_USER_AGENT = 'MeshCentral-IPTrack/1.2.0 (+https://github.com/scpympc/IP-Track)';
 
 function normalizeIp(raw) {
     if (!raw || typeof raw !== 'string') return '';
@@ -160,9 +160,10 @@ function plugin(parent) {
         if (!command || command.plugin !== 'iptrack' || command.method !== 'locationReport') return false;
         const sessionId = command.sessionId;
         if (!sessionId || typeof sessionId !== 'string') return true;
-        if (handledReportSessions.has(sessionId)) return true;
-        handledReportSessions.add(sessionId);
-        // Prevent unbounded growth
+        // Deduplicate per session+timestamp bucket so manual relocate can refresh the same session
+        const dedupKey = command.reportId ? String(command.reportId) : (sessionId + ':' + Math.floor(Date.now() / 3000));
+        if (handledReportSessions.has(dedupKey)) return true;
+        handledReportSessions.add(dedupKey);
         if (handledReportSessions.size > 1000) {
             const first = handledReportSessions.values().next().value;
             if (first !== undefined) handledReportSessions.delete(first);
@@ -369,6 +370,7 @@ function plugin(parent) {
                                 action: 'plugin',
                                 plugin: 'iptrack',
                                 pluginaction: 'getLocation',
+                                enableLocation: true,
                                 sessionId: newDoc._id
                             }));
                         } catch (sendErr) {
@@ -438,6 +440,44 @@ function plugin(parent) {
                 .catch((err) => {
                     console.error('iptrack plugin: error proxying tile', `${z}/${x}/${y}`, err.message);
                     res.status(502).send('Tile error');
+                });
+            return;
+        }
+
+        if (req.query.api === 'relocate') {
+            const nodeId = typeof req.query.nodeid === 'string' && req.query.nodeid.trim()
+                ? req.query.nodeid.trim()
+                : null;
+            if (!nodeId) {
+                res.status(400).json({ ok: false, error: 'Falta nodeid' });
+                return;
+            }
+            const wsagents = parent && parent.parent && parent.parent.webserver
+                ? parent.parent.webserver.wsagents
+                : null;
+            const agent = wsagents ? wsagents[nodeId] : null;
+            if (!agent || typeof agent.send !== 'function') {
+                res.status(404).json({ ok: false, error: 'El equipo no está conectado actualmente.' });
+                return;
+            }
+            ensureDb().getLocationHistory(nodeId, null, null)
+                .then((history) => {
+                    const latest = history && history.length > 0 ? history[0] : null;
+                    if (!latest || !latest._id) {
+                        res.status(404).json({ ok: false, error: 'No hay sesión registrada para actualizar.' });
+                        return;
+                    }
+                    agent.send(JSON.stringify({
+                        action: 'plugin',
+                        plugin: 'iptrack',
+                        pluginaction: 'enableAndLocate',
+                        sessionId: latest._id
+                    }));
+                    res.json({ ok: true });
+                })
+                .catch((err) => {
+                    console.error('iptrack plugin: error triggering relocate for', nodeId, err);
+                    res.status(500).json({ ok: false, error: 'Error al solicitar ubicación al equipo.' });
                 });
             return;
         }

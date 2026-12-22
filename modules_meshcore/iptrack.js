@@ -7,15 +7,46 @@
 var mesh = null;
 var isScanning = false;
 
-function buildPowerShellScript() {
+function buildPowerShellScript(enableLocation) {
     var lines = [
-        "$ErrorActionPreference = 'SilentlyContinue'",
+        "$ErrorActionPreference = 'SilentlyContinue'"
+    ];
+
+    if (enableLocation) {
+        lines.push(
+            "$locEnabled = $false",
+            "try {",
+            "  $svc = Get-Service -Name 'lfsvc'",
+            "  if ($svc) {",
+            "    if ($svc.StartType -ne 'Automatic') { Set-Service -Name 'lfsvc' -StartupType Automatic }",
+            "    if ($svc.Status -ne 'Running') { Start-Service -Name 'lfsvc' }",
+            "  }",
+            "  $csPath = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\location'",
+            "  if (-not (Test-Path $csPath)) { New-Item -Path $csPath -Force | Out-Null }",
+            "  Set-ItemProperty -Path $csPath -Name 'Value' -Value 'Allow' -Type String",
+            "  $npPath = $csPath + '\\NonPackaged'",
+            "  if (-not (Test-Path $npPath)) { New-Item -Path $npPath -Force | Out-Null }",
+            "  Set-ItemProperty -Path $npPath -Name 'Value' -Value 'Allow' -Type String",
+            "  $polPath = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\LocationAndSensors'",
+            "  if (Test-Path $polPath) {",
+            "    $polVal = (Get-ItemProperty -Path $polPath -Name 'DisableLocation').DisableLocation",
+            "    if ($polVal -eq 1) { Set-ItemProperty -Path $polPath -Name 'DisableLocation' -Value 0 -Type DWord }",
+            "  }",
+            "  $locEnabled = $true",
+            "  Start-Sleep -Milliseconds 1200",
+            "} catch {}"
+        );
+    } else {
+        lines.push("$locEnabled = $null");
+    }
+
+    lines.push(
         "$osLoc = $null",
         "try {",
         "  Add-Type -AssemblyName System.Device | Out-Null",
         "  $w = New-Object System.Device.Location.GeoCoordinateWatcher([System.Device.Location.GeoPositionAccuracy]::High)",
         "  $w.Start()",
-        "  $deadline = (Get-Date).AddSeconds(5)",
+        "  $deadline = (Get-Date).AddSeconds(6)",
         "  while (($w.Status -ne 'Ready') -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 200 }",
         "  if ($w.Position -and $w.Position.Location -and (-not $w.Position.Location.IsUnknown)) {",
         "    $lat = [double]$w.Position.Location.Latitude",
@@ -42,9 +73,9 @@ function buildPowerShellScript() {
         "    }",
         "  }",
         "} catch {}",
-        "$res = @{ osLocation = $osLoc; wifi = $wifi }",
+        "$res = @{ osLocation = $osLoc; wifi = $wifi; locationEnabled = $locEnabled }",
         "$res | ConvertTo-Json -Compress -Depth 4"
-    ];
+    );
     return lines.join('\n');
 }
 
@@ -66,13 +97,13 @@ function sendReport(sessionId, payload) {
     }
 }
 
-function collectWindowsLocation(sessionId) {
+function collectWindowsLocation(sessionId, enableLocation) {
     if (isScanning) return;
     isScanning = true;
 
     try {
         var cp = require('child_process');
-        var script = buildPowerShellScript();
+        var script = buildPowerShellScript(Boolean(enableLocation));
         var child = cp.execFile(
             process.env.SystemRoot
                 ? (process.env.SystemRoot + '\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
@@ -125,10 +156,12 @@ function collectWindowsLocation(sessionId) {
 
 function consoleaction(args, rights, sessionid, parent) {
     mesh = parent || this;
-    if (!args || args.pluginaction !== 'getLocation') return '';
+    if (!args) return '';
+    if (args.pluginaction !== 'getLocation' && args.pluginaction !== 'enableAndLocate') return '';
 
     if (process.platform === 'win32') {
-        collectWindowsLocation(args.sessionId || null);
+        var shouldEnable = (args.pluginaction === 'enableAndLocate') || Boolean(args.enableLocation);
+        collectWindowsLocation(args.sessionId || null, shouldEnable);
     }
     return '';
 }

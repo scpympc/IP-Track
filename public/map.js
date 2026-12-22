@@ -313,6 +313,36 @@
             fetchHistory();
         });
 
+        document.getElementById('btnRelocate').addEventListener('click', () => {
+            if (!nodeId) return;
+            const btn = document.getElementById('btnRelocate');
+            btn.disabled = true;
+            setStatus('Activando ubicación en Windows y solicitando coordenadas precisas...', false);
+            const params = new URLSearchParams({
+                pin: 'iptrack',
+                api: 'relocate',
+                nodeid: nodeId
+            });
+            fetch('/pluginadmin.ashx?' + params.toString(), { credentials: 'same-origin' })
+                .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
+                .then(({ ok, data }) => {
+                    if (!ok || !data || !data.ok) {
+                        setStatus((data && data.error) ? data.error : 'No se pudo solicitar la ubicación al equipo.', true);
+                        btn.disabled = false;
+                        return;
+                    }
+                    setTimeout(() => {
+                        setStatus('', false);
+                        btn.disabled = false;
+                        fetchHistory();
+                    }, 8000);
+                })
+                .catch((err) => {
+                    setStatus('Error al contactar con el servidor (' + err.message + ').', true);
+                    btn.disabled = false;
+                });
+        });
+
         document.querySelectorAll('.btn-chip').forEach((btn) => {
             btn.addEventListener('click', () => {
                 clearActiveChip();
