@@ -32,6 +32,7 @@ module.exports.CreateDB = function () {
             nodeid: session.nodeid,
             ip: session.ip,
             isPrivate: Boolean(session.isPrivate),
+            source: session.source || 'ip',
             geo: session.geo || null,
             connectedAt: now,
             disconnectedAt: session.disconnectedAt ? new Date(session.disconnectedAt) : null,
@@ -42,6 +43,26 @@ module.exports.CreateDB = function () {
             obj.dbx.insert(doc, (err, newDoc) => {
                 if (err) return reject(err);
                 resolve(newDoc);
+            });
+        });
+    };
+
+    obj.updateSessionGeo = function (sessionId, geoPatch, source) {
+        if (!sessionId || !geoPatch) return Promise.resolve(0);
+        return new Promise((resolve, reject) => {
+            obj.dbx.findOne({ _id: sessionId }, (findErr, doc) => {
+                if (findErr) return reject(findErr);
+                if (!doc) return resolve(0);
+                const mergedGeo = Object.assign({}, doc.geo || {}, geoPatch);
+                obj.dbx.update(
+                    { _id: sessionId },
+                    { $set: { geo: mergedGeo, source: source || doc.source || 'ip' } },
+                    { multi: false },
+                    (err, numAffected) => {
+                        if (err) return reject(err);
+                        resolve(numAffected);
+                    }
+                );
             });
         });
     };
@@ -121,6 +142,7 @@ module.exports.CreateDB = function () {
                         nodeid: doc.nodeid,
                         ip: doc.ip,
                         isPrivate: Boolean(doc.isPrivate),
+                        source: doc.source || 'ip',
                         geo: doc.geo || null,
                         connectedAt: start ? new Date(start).toISOString() : null,
                         disconnectedAt: end ? new Date(end).toISOString() : null,

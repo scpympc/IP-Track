@@ -12,9 +12,11 @@ const STATIC_FILES = {
 
 const GEO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const GEO_REQUEST_TIMEOUT_MS = 5000;
+const BEACONDB_REQUEST_TIMEOUT_MS = 8000;
 const TILE_CACHE_MAX_ENTRIES = 300;
 const TILE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const TILE_REQUEST_TIMEOUT_MS = 8000;
+const PLUGIN_USER_AGENT = 'MeshCentral-IPTrack/2.4.0 (+https://github.com/scpympc/MeshControl-IP-Track)';
 
 function normalizeIp(raw) {
     if (!raw || typeof raw !== 'string') return '';
@@ -75,6 +77,123 @@ function plugin(parent) {
     const geoCache = new Map();
     const tileCache = new Map();
     const activeSessionsByAgent = new WeakMap();
+    const handledReportSessions = new Set();
+
+    function lookupBeaconDb(wifiList) {
+        if (!Array.isArray(wifiList) || wifiList.length === 0) {
+            return Promise.resolve(null);
+        }
+
+        const sanitized = wifiList
+            .filter((ap) => ap && typeof ap.macAddress === 'string' && /^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}$/.test(ap.macAddress.trim()))
+            .map((ap) => {
+                const item = { macAddress: ap.macAddress.trim().toUpperCase() };
+                if (typeof ap.signalStrength === 'number' && isFinite(ap.signalStrength)) {
+                    item.signalStrength = Math.round(ap.signalStrength);
+                }
+                return item;
+            })
+            .sort((a, b) => (b.signalStrength || -100) - (a.signalStrength || -100))
+            .slice(0, 20);
+
+        if (sanitized.length === 0) {
+            return Promise.resolve(null);
+        }
+
+        const body = JSON.stringify({ wifiAccessPoints: sanitized });
+
+        return new Promise((resolve) => {
+            const req = https.request({
+                hostname: 'api.beacondb.net',
+                path: '/v1/geolocate',
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Content-Length': Buffer.byteLength(body),
+                    'User-Agent': PLUGIN_USER_AGENT
+                }
+            }, (res) => {
+                let data = '';
+                res.on('data', (chunk) => { data += chunk; });
+                res.on('end', () => {
+                    if (res.statusCode !== 200) {
+                        resolve(null);
+                        return;
+                    }
+                    try {
+                        const parsed = JSON.parse(data);
+                        if (parsed && parsed.location
+                            && typeof parsed.location.lat === 'number'
+                            && typeof parsed.location.lng === 'number'
+                            && isFinite(parsed.location.lat)
+                            && isFinite(parsed.location.lng)) {
+                            resolve({
+                                lat: parsed.location.lat,
+                                lon: parsed.location.lng,
+                                accuracy: (typeof parsed.accuracy === 'number' && isFinite(parsed.accuracy)) ? Math.round(parsed.accuracy) : null
+                            });
+                            return;
+                        }
+                    } catch (e) {
+                        console.error('iptrack plugin: error parsing BeaconDB response', e.message);
+                    }
+                    resolve(null);
+                });
+            });
+
+            req.setTimeout(BEACONDB_REQUEST_TIMEOUT_MS, () => {
+                req.destroy();
+                resolve(null);
+            });
+
+            req.on('error', (err) => {
+                console.error('iptrack plugin: BeaconDB request failed', err.message);
+                resolve(null);
+            });
+
+            req.write(body);
+            req.end();
+        });
+    }
+
+    function handleLocationReport(command) {
+        if (!command || command.plugin !== 'iptrack' || command.method !== 'locationReport') return false;
+        const sessionId = command.sessionId;
+        if (!sessionId || typeof sessionId !== 'string') return true;
+        if (handledReportSessions.has(sessionId)) return true;
+        handledReportSessions.add(sessionId);
+        // Prevent unbounded growth
+        if (handledReportSessions.size > 1000) {
+            const first = handledReportSessions.values().next().value;
+            if (first !== undefined) handledReportSessions.delete(first);
+        }
+
+        const database = ensureDb();
+        const osLoc = command.osLocation;
+        if (osLoc
+            && typeof osLoc.lat === 'number' && isFinite(osLoc.lat)
+            && typeof osLoc.lon === 'number' && isFinite(osLoc.lon)) {
+            const geoPatch = {
+                lat: osLoc.lat,
+                lon: osLoc.lon,
+                accuracy: (typeof osLoc.accuracy === 'number' && isFinite(osLoc.accuracy)) ? Math.round(osLoc.accuracy) : null
+            };
+            database.updateSessionGeo(sessionId, geoPatch, 'os').catch((err) => {
+                console.error('iptrack plugin: error updating OS location for', sessionId, err);
+            });
+            return true;
+        }
+
+        if (Array.isArray(command.wifi) && command.wifi.length > 0) {
+            lookupBeaconDb(command.wifi).then((wifiGeo) => {
+                if (!wifiGeo) return;
+                return database.updateSessionGeo(sessionId, wifiGeo, 'wifi');
+            }).catch((err) => {
+                console.error('iptrack plugin: error updating Wi-Fi location for', sessionId, err);
+            });
+        }
+        return true;
+    }
 
     function fetchTile(z, x, y) {
         const key = `${z}/${x}/${y}`;
@@ -89,7 +208,7 @@ function plugin(parent) {
         return new Promise((resolve, reject) => {
             const req = https.get(url, {
                 headers: {
-                    'User-Agent': 'MeshCentral-IPTrack/2.3.0 (+https://github.com/scpympc/MeshControl-IP-Track)'
+                    'User-Agent': PLUGIN_USER_AGENT
                 }
             }, (tileRes) => {
                 if (tileRes.statusCode !== 200) {
@@ -231,6 +350,7 @@ function plugin(parent) {
                     nodeid: nodeId,
                     ip: ip,
                     isPrivate: geoResult.isPrivate,
+                    source: 'ip',
                     geo: geoResult.geo,
                     connectedAt: connectedAt,
                     disconnectedAt: state.closed ? (state.disconnectedAt || new Date()) : null,
@@ -242,6 +362,18 @@ function plugin(parent) {
                     state.sessionId = newDoc._id;
                     if (state.closed) {
                         database.closeSession(newDoc._id, state.disconnectedAt || new Date()).catch(() => {});
+                    } else if (typeof agent.send === 'function') {
+                        // Request higher-precision OS / Wi-Fi location from Windows agent module
+                        try {
+                            agent.send(JSON.stringify({
+                                action: 'plugin',
+                                plugin: 'iptrack',
+                                pluginaction: 'getLocation',
+                                sessionId: newDoc._id
+                            }));
+                        } catch (sendErr) {
+                            console.error('iptrack plugin: error requesting precise location from agent', sendErr.message);
+                        }
                     }
                 }
             }).catch((err) => {
@@ -249,6 +381,22 @@ function plugin(parent) {
             });
         } catch (err) {
             console.error('iptrack plugin: error in hook_agentCoreIsStable', err);
+        }
+    };
+
+    obj.serveraction = function (command) {
+        try {
+            handleLocationReport(command);
+        } catch (err) {
+            console.error('iptrack plugin: error in serveraction', err);
+        }
+    };
+
+    obj.hook_processAgentData = function (command) {
+        try {
+            handleLocationReport(command);
+        } catch (err) {
+            console.error('iptrack plugin: error in hook_processAgentData', err);
         }
     };
 

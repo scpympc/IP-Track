@@ -53,10 +53,32 @@
     }
 
     function formatLocation(record) {
-        if (record.isPrivate) return 'Red local / Privada';
+        if (record.isPrivate && !record.geo) return 'Red local / Privada';
         if (!record.geo) return 'Sin geolocalización';
         const parts = [record.geo.city, record.geo.regionName, record.geo.country].filter(Boolean);
-        return parts.length > 0 ? parts.join(', ') : 'Ubicación desconocida';
+        if (parts.length > 0) return parts.join(', ');
+        if (typeof record.geo.lat === 'number' && typeof record.geo.lon === 'number') {
+            return `${record.geo.lat.toFixed(5)}, ${record.geo.lon.toFixed(5)}`;
+        }
+        return 'Ubicación desconocida';
+    }
+
+    function formatAccuracy(meters) {
+        if (typeof meters !== 'number' || !isFinite(meters) || meters <= 0) return '';
+        if (meters >= 1000) return `±${(meters / 1000).toFixed(1)} km`;
+        return `±${Math.round(meters)} m`;
+    }
+
+    function formatSourceBadge(source) {
+        if (source === 'os') return '<span class="badge badge-src-os">GPS/SO</span>';
+        if (source === 'wifi') return '<span class="badge badge-src-wifi">Wi-Fi</span>';
+        return '<span class="badge badge-src-ip">IP</span>';
+    }
+
+    function formatSourceText(source) {
+        if (source === 'os') return 'GPS / Ubicación Windows';
+        if (source === 'wifi') return 'Wi-Fi (BeaconDB)';
+        return 'IP pública';
     }
 
     function setStatus(message, isError) {
@@ -114,7 +136,7 @@
 
         if (!history || history.length === 0) {
             const tr = document.createElement('tr');
-            tr.innerHTML = '<td colspan="6" class="empty-cell">No hay registros de conexión para este filtro.</td>';
+            tr.innerHTML = '<td colspan="7" class="empty-cell">No hay registros de conexión para este filtro.</td>';
             tbody.appendChild(tr);
             return;
         }
@@ -143,6 +165,9 @@
             const hasCoords = Boolean(rec.geo && typeof rec.geo.lat === 'number' && typeof rec.geo.lon === 'number');
             const isLatest = index === 0;
             const locText = formatLocation(rec);
+            const accText = (rec.geo && rec.geo.accuracy) ? formatAccuracy(rec.geo.accuracy) : '';
+            const sourceBadge = formatSourceBadge(rec.source);
+            const sourceText = formatSourceText(rec.source);
             const ispText = (rec.geo && rec.geo.isp) ? rec.geo.isp : '—';
             const durationText = formatDuration(rec.durationMs) + (rec.active ? ' (en curso)' : '');
             const statusBadge = rec.active
@@ -153,16 +178,28 @@
                 const latLng = [rec.geo.lat, rec.geo.lon];
                 boundsPoints.push(latLng);
 
+                // Draw accuracy radius circle when available (OS / Wi-Fi)
+                if (typeof rec.geo.accuracy === 'number' && isFinite(rec.geo.accuracy) && rec.geo.accuracy > 0) {
+                    L.circle(latLng, {
+                        radius: rec.geo.accuracy,
+                        color: isLatest ? '#16a34a' : (rec.source === 'wifi' ? '#7c3aed' : '#2563eb'),
+                        weight: 1,
+                        fillColor: isLatest ? '#22c55e' : (rec.source === 'wifi' ? '#8b5cf6' : '#3b82f6'),
+                        fillOpacity: 0.14
+                    }).addTo(markerLayer);
+                }
+
                 const marker = L.circleMarker(latLng, {
                     radius: isLatest ? 9 : 6,
-                    color: isLatest ? '#14532d' : '#1e3a8a',
+                    color: isLatest ? '#14532d' : (rec.source === 'wifi' ? '#5b21b6' : '#1e3a8a'),
                     weight: 2,
-                    fillColor: isLatest ? '#16a34a' : '#2563eb',
+                    fillColor: isLatest ? '#16a34a' : (rec.source === 'wifi' ? '#7c3aed' : '#2563eb'),
                     fillOpacity: isLatest ? 0.9 : 0.75
                 });
 
                 const popupHtml = [
                     `<div><strong>IP:</strong> <span class="mono">${escapeHtml(rec.ip)}</span></div>`,
+                    `<div><strong>Fuente:</strong> ${escapeHtml(sourceText)}${accText ? ' (' + escapeHtml(accText) + ')' : ''}</div>`,
                     `<div><strong>Ubicación:</strong> ${escapeHtml(locText)}</div>`,
                     `<div><strong>ISP:</strong> ${escapeHtml(ispText)}</div>`,
                     `<div><strong>Conectado:</strong> ${escapeHtml(formatDateTime(rec.connectedAt))}</div>`,
@@ -180,13 +217,14 @@
             const tr = document.createElement('tr');
             if (hasCoords) tr.className = 'clickable';
 
-            const locHtml = (rec.isPrivate || !rec.geo)
+            const locHtml = (rec.isPrivate && !rec.geo) || !rec.geo
                 ? `<span class="muted">${escapeHtml(locText)}</span>`
-                : escapeHtml(locText);
+                : `${escapeHtml(locText)}${accText ? `<span class="acc-label">(${escapeHtml(accText)})</span>` : ''}`;
 
             tr.innerHTML = [
                 `<td>${statusBadge}</td>`,
                 `<td class="mono">${escapeHtml(rec.ip || '—')}</td>`,
+                `<td>${sourceBadge}</td>`,
                 `<td>${locHtml}</td>`,
                 `<td>${escapeHtml(ispText)}</td>`,
                 `<td>${escapeHtml(formatDateTime(rec.connectedAt))}</td>`,

@@ -268,6 +268,28 @@ html, body {
     color: #4b5563;
 }
 
+.badge-src-os {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.badge-src-wifi {
+    background: #ede9fe;
+    color: #5b21b6;
+}
+
+.badge-src-ip {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.acc-label {
+    font-size: 11px;
+    color: #6b7280;
+    margin-left: 4px;
+    white-space: nowrap;
+}
+
 .mono {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
