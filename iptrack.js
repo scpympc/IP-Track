@@ -1,5 +1,6 @@
 "use strict";
 const http = require('http');
+const https = require('https');
 const path = require('path');
 
 const STATIC_FILES = {
@@ -11,6 +12,9 @@ const STATIC_FILES = {
 
 const GEO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const GEO_REQUEST_TIMEOUT_MS = 5000;
+const TILE_CACHE_MAX_ENTRIES = 300;
+const TILE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const TILE_REQUEST_TIMEOUT_MS = 8000;
 
 function normalizeIp(raw) {
     if (!raw || typeof raw !== 'string') return '';
@@ -69,7 +73,53 @@ function plugin(parent) {
     const obj = {};
     let db = null;
     const geoCache = new Map();
+    const tileCache = new Map();
     const activeSessionsByAgent = new WeakMap();
+
+    function fetchTile(z, x, y) {
+        const key = `${z}/${x}/${y}`;
+        const cached = tileCache.get(key);
+        if (cached && (Date.now() - cached.ts) < TILE_CACHE_TTL_MS) {
+            return Promise.resolve(cached);
+        }
+
+        const subdomain = ['a', 'b', 'c'][(x + y) % 3];
+        const url = `https://${subdomain}.tile.openstreetmap.org/${z}/${x}/${y}.png`;
+
+        return new Promise((resolve, reject) => {
+            const req = https.get(url, {
+                headers: {
+                    'User-Agent': 'MeshCentral-IPTrack/2.3.0 (+https://github.com/scpympc/MeshControl-IP-Track)'
+                }
+            }, (tileRes) => {
+                if (tileRes.statusCode !== 200) {
+                    tileRes.resume();
+                    reject(new Error('Tile HTTP ' + tileRes.statusCode));
+                    return;
+                }
+                const chunks = [];
+                tileRes.on('data', (chunk) => chunks.push(chunk));
+                tileRes.on('end', () => {
+                    const buffer = Buffer.concat(chunks);
+                    const contentType = tileRes.headers['content-type'] || 'image/png';
+                    const entry = { ts: Date.now(), buffer, contentType };
+                    if (tileCache.size >= TILE_CACHE_MAX_ENTRIES) {
+                        const oldestKey = tileCache.keys().next().value;
+                        if (oldestKey !== undefined) tileCache.delete(oldestKey);
+                    }
+                    tileCache.set(key, entry);
+                    resolve(entry);
+                });
+            });
+
+            req.setTimeout(TILE_REQUEST_TIMEOUT_MS, () => {
+                req.destroy();
+                reject(new Error('Tile request timeout'));
+            });
+
+            req.on('error', reject);
+        });
+    }
 
     console.log('iptrack plugin: loading...');
 
@@ -218,6 +268,29 @@ function plugin(parent) {
             }
             res.setHeader('Content-Type', contentType);
             res.sendFile(path.join(__dirname, 'public', safeName));
+            return;
+        }
+
+        if (req.query.api === 'tile') {
+            const z = Number(req.query.z);
+            const x = Number(req.query.x);
+            const y = Number(req.query.y);
+            const maxCoord = (Number.isInteger(z) && z >= 0 && z <= 19) ? Math.pow(2, z) : 0;
+            if (!Number.isInteger(z) || !Number.isInteger(x) || !Number.isInteger(y)
+                || z < 0 || z > 19 || x < 0 || x >= maxCoord || y < 0 || y >= maxCoord) {
+                res.status(400).send('Invalid tile coordinates');
+                return;
+            }
+            fetchTile(z, x, y)
+                .then((entry) => {
+                    res.setHeader('Content-Type', entry.contentType);
+                    res.setHeader('Cache-Control', 'public, max-age=86400');
+                    res.send(entry.buffer);
+                })
+                .catch((err) => {
+                    console.error('iptrack plugin: error proxying tile', `${z}/${x}/${y}`, err.message);
+                    res.status(502).send('Tile error');
+                });
             return;
         }
 

@@ -74,7 +74,7 @@
 
     function initMap() {
         map = L.map('map').setView([40.4168, -3.7038], 5);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        L.tileLayer('/pluginadmin.ashx?pin=iptrack&api=tile&z={z}&x={x}&y={y}', {
             maxZoom: 18,
             attribution: '&copy; OpenStreetMap'
         }).addTo(map);
