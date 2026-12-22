@@ -6,6 +6,7 @@
 
 var mesh = null;
 var isScanning = false;
+var isBeeping = false;
 
 function buildPowerShellScript(enableLocation) {
     var lines = [
@@ -154,9 +155,112 @@ function collectWindowsLocation(sessionId, enableLocation) {
     }
 }
 
+function buildBeepScript(mode) {
+    var lines = [
+        "$ErrorActionPreference = 'SilentlyContinue'"
+    ];
+
+    if (mode === 'sound') {
+        lines.push(
+            "$audioCode = @'",
+            "using System;",
+            "using System.Runtime.InteropServices;",
+            "public static class IpTrackAudio {",
+            "  [Guid(\"5CDF2C82-841E-4546-9722-0CF74078229A\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]",
+            "  interface IAudioEndpointVolume {",
+            "    int NotImpl1(); int NotImpl2(); int GetChannelCount(out int c);",
+            "    int SetMasterVolumeLevel(float l, ref Guid g); int SetMasterVolumeLevelScalar(float l, ref Guid g);",
+            "    int GetMasterVolumeLevel(out float l); int GetMasterVolumeLevelScalar(out float l);",
+            "    int SetChannelVolumeLevel(uint i, float l, ref Guid g); int SetChannelVolumeLevelScalar(uint i, float l, ref Guid g);",
+            "    int GetChannelVolumeLevel(uint i, out float l); int GetChannelVolumeLevelScalar(uint i, out float l);",
+            "    int SetMute([MarshalAs(UnmanagedType.Bool)] bool m, ref Guid g);",
+            "    int GetMute(out bool m);",
+            "  }",
+            "  [Guid(\"D666063F-1587-4E43-81F1-B948E807363F\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]",
+            "  interface IMMDevice { int Activate(ref Guid iid, int cls, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }",
+            "  [Guid(\"A95664D2-9614-4F35-A746-DE8DB63617E6\"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]",
+            "  interface IMMDeviceEnumerator { int NotImpl1(); int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice dev); }",
+            "  [ComImport, Guid(\"BCDE0395-E52F-467C-8E3D-C4579291692E\")] class MMDeviceEnumerator {}",
+            "  static IAudioEndpointVolume GetVol() {",
+            "    var en = (IMMDeviceEnumerator)(new MMDeviceEnumerator());",
+            "    IMMDevice dev; en.GetDefaultAudioEndpoint(0, 1, out dev);",
+            "    var iid = typeof(IAudioEndpointVolume).GUID; object o;",
+            "    dev.Activate(ref iid, 23, IntPtr.Zero, out o);",
+            "    return (IAudioEndpointVolume)o;",
+            "  }",
+            "  public static float GetVolume() { float v; GetVol().GetMasterVolumeLevelScalar(out v); return v; }",
+            "  public static bool GetMute() { bool m; GetVol().GetMute(out m); return m; }",
+            "  public static void SetVolume(float v) { var g = Guid.Empty; GetVol().SetMasterVolumeLevelScalar(v, ref g); }",
+            "  public static void SetMute(bool m) { var g = Guid.Empty; GetVol().SetMute(m, ref g); }",
+            "}",
+            "'@",
+            "$prevVol = $null; $prevMute = $null; $audioReady = $false",
+            "try {",
+            "  Add-Type -TypeDefinition $audioCode -ErrorAction Stop | Out-Null",
+            "  $prevVol = [IpTrackAudio]::GetVolume()",
+            "  $prevMute = [IpTrackAudio]::GetMute()",
+            "  $audioReady = $true",
+            "  [IpTrackAudio]::SetMute($false)",
+            "  [IpTrackAudio]::SetVolume(1.0)",
+            "} catch {}",
+            "try {",
+            "  for ($i = 0; $i -lt 5; $i++) {",
+            "    [Console]::Beep(1800, 350)",
+            "    if ($i -lt 4) { Start-Sleep -Milliseconds 220 }",
+            "  }",
+            "} finally {",
+            "  if ($audioReady) {",
+            "    try { [IpTrackAudio]::SetVolume($prevVol) } catch {}",
+            "    try { [IpTrackAudio]::SetMute($prevMute) } catch {}",
+            "  }",
+            "}"
+        );
+    } else {
+        // Motherboard / console buzzer: 5 beeps
+        lines.push(
+            "for ($i = 0; $i -lt 5; $i++) {",
+            "  [Console]::Beep(1000, 350)",
+            "  if ($i -lt 4) { Start-Sleep -Milliseconds 250 }",
+            "}"
+        );
+    }
+
+    return lines.join('\n');
+}
+
+function triggerBeep(mode) {
+    if (isBeeping) return;
+    isBeeping = true;
+    try {
+        var cp = require('child_process');
+        var script = buildBeepScript(mode === 'sound' ? 'sound' : 'buzzer');
+        var child = cp.execFile(
+            process.env.SystemRoot
+                ? (process.env.SystemRoot + '\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
+                : 'powershell.exe',
+            ['powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script]
+        );
+        child.stdout.on('data', function () {});
+        child.stderr.on('data', function () {});
+        child.on('exit', function () {
+            isBeeping = false;
+        });
+    } catch (err) {
+        isBeeping = false;
+    }
+}
+
 function consoleaction(args, rights, sessionid, parent) {
     mesh = parent || this;
     if (!args) return '';
+
+    if (args.pluginaction === 'beep') {
+        if (process.platform === 'win32') {
+            triggerBeep(args.mode === 'sound' ? 'sound' : 'buzzer');
+        }
+        return '';
+    }
+
     if (args.pluginaction !== 'getLocation' && args.pluginaction !== 'enableAndLocate') return '';
 
     if (process.platform === 'win32') {

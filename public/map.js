@@ -7,6 +7,7 @@
     let nodeId = null;
     let markersById = {};
     let currentHistory = [];
+    let currentBoundsPoints = [];
     let selectedRowEl = null;
 
     function escapeHtml(value) {
@@ -249,11 +250,23 @@
             tbody.appendChild(tr);
         });
 
-        if (boundsPoints.length === 1) {
-            map.setView(boundsPoints[0], 11);
-        } else if (boundsPoints.length > 1) {
-            map.fitBounds(L.latLngBounds(boundsPoints).pad(0.25), { maxZoom: 13 });
+        if (boundsPoints.length > 0) {
+            // Focus by default on the most recent geolocated position
+            const latestGeo = history.find((rec) => rec.geo && typeof rec.geo.lat === 'number' && typeof rec.geo.lon === 'number');
+            let defaultZoom = 12;
+            if (latestGeo) {
+                const acc = (typeof latestGeo.geo.accuracy === 'number' && isFinite(latestGeo.geo.accuracy)) ? latestGeo.geo.accuracy : null;
+                if (latestGeo.source === 'os' || (acc !== null && acc <= 250)) {
+                    defaultZoom = 16;
+                } else if (latestGeo.source === 'wifi' || (acc !== null && acc <= 1500)) {
+                    defaultZoom = 15;
+                }
+            }
+            map.setView(boundsPoints[0], defaultZoom);
         }
+
+        // Save bounds so the "Ver ruta" button can fit all points on demand
+        currentBoundsPoints = boundsPoints;
 
         setTimeout(() => map.invalidateSize(), 100);
     }
@@ -312,6 +325,62 @@
         document.getElementById('btnRefresh').addEventListener('click', () => {
             fetchHistory();
         });
+
+        const btnFitAll = document.getElementById('btnFitAll');
+        if (btnFitAll) {
+            btnFitAll.addEventListener('click', () => {
+                if (currentBoundsPoints.length === 1) {
+                    map.setView(currentBoundsPoints[0], 13);
+                } else if (currentBoundsPoints.length > 1) {
+                    map.fitBounds(L.latLngBounds(currentBoundsPoints).pad(0.25), { maxZoom: 15 });
+                }
+            });
+        }
+
+        const btnBeepMenu = document.getElementById('btnBeepMenu');
+        const beepMenu = document.getElementById('beepMenu');
+        const btnBeepBuzzer = document.getElementById('btnBeepBuzzer');
+        const btnBeepSound = document.getElementById('btnBeepSound');
+
+        function sendBeep(mode) {
+            if (!nodeId) return;
+            beepMenu.classList.add('hidden');
+            const label = mode === 'sound' ? 'sonido al máximo volumen' : 'buzzer de la placa';
+            setStatus(`Enviando 5 pitidos (${label})...`, false);
+            const params = new URLSearchParams({
+                pin: 'iptrack',
+                api: 'beep',
+                nodeid: nodeId,
+                mode: mode
+            });
+            fetch('/pluginadmin.ashx?' + params.toString(), { credentials: 'same-origin' })
+                .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
+                .then(({ ok, data }) => {
+                    if (!ok || !data || !data.ok) {
+                        setStatus((data && data.error) ? data.error : 'No se pudo enviar la alarma al equipo.', true);
+                        return;
+                    }
+                    setStatus(`Alarma enviada (${label}).`, false);
+                    setTimeout(() => setStatus('', false), 4000);
+                })
+                .catch((err) => {
+                    setStatus('Error al contactar con el servidor (' + err.message + ').', true);
+                });
+        }
+
+        if (btnBeepMenu && beepMenu) {
+            btnBeepMenu.addEventListener('click', (e) => {
+                e.stopPropagation();
+                beepMenu.classList.toggle('hidden');
+            });
+            document.addEventListener('click', (e) => {
+                if (!beepMenu.contains(e.target) && e.target !== btnBeepMenu) {
+                    beepMenu.classList.add('hidden');
+                }
+            });
+        }
+        if (btnBeepBuzzer) btnBeepBuzzer.addEventListener('click', () => sendBeep('buzzer'));
+        if (btnBeepSound) btnBeepSound.addEventListener('click', () => sendBeep('sound'));
 
         document.getElementById('btnRelocate').addEventListener('click', () => {
             if (!nodeId) return;

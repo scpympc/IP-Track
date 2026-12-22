@@ -444,6 +444,38 @@ function plugin(parent) {
             return;
         }
 
+        if (req.query.api === 'beep') {
+            const nodeId = typeof req.query.nodeid === 'string' && req.query.nodeid.trim()
+                ? req.query.nodeid.trim()
+                : null;
+            const mode = req.query.mode === 'sound' ? 'sound' : 'buzzer';
+            if (!nodeId) {
+                res.status(400).json({ ok: false, error: 'Falta nodeid' });
+                return;
+            }
+            const wsagents = parent && parent.parent && parent.parent.webserver
+                ? parent.parent.webserver.wsagents
+                : null;
+            const agent = wsagents ? wsagents[nodeId] : null;
+            if (!agent || typeof agent.send !== 'function') {
+                res.status(404).json({ ok: false, error: 'El equipo no está conectado actualmente.' });
+                return;
+            }
+            try {
+                agent.send(JSON.stringify({
+                    action: 'plugin',
+                    plugin: 'iptrack',
+                    pluginaction: 'beep',
+                    mode: mode
+                }));
+                res.json({ ok: true, mode: mode });
+            } catch (err) {
+                console.error('iptrack plugin: error sending beep command to', nodeId, err);
+                res.status(500).json({ ok: false, error: 'Error al enviar orden de sonido al equipo.' });
+            }
+            return;
+        }
+
         if (req.query.api === 'relocate') {
             const nodeId = typeof req.query.nodeid === 'string' && req.query.nodeid.trim()
                 ? req.query.nodeid.trim()

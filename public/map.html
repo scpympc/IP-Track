@@ -27,6 +27,20 @@
                 <button type="button" class="btn btn-chip" data-days="7">7 días</button>
                 <button type="button" class="btn btn-chip" data-days="30">30 días</button>
                 <button type="button" class="btn btn-chip" data-days="all">Todo</button>
+                <button type="button" id="btnFitAll" class="btn" title="Ajustar el mapa para ver toda la ruta">Ver ruta</button>
+                <div class="dropdown">
+                    <button type="button" id="btnBeepMenu" class="btn btn-danger" title="Hacer que el equipo pite 5 veces">Alarma ▾</button>
+                    <div id="beepMenu" class="dropdown-menu hidden">
+                        <button type="button" id="btnBeepBuzzer" class="dropdown-item">
+                            <strong>Buzzer</strong>
+                            <span>5 pitidos con buzzer de la placa</span>
+                        </button>
+                        <button type="button" id="btnBeepSound" class="dropdown-item">
+                            <strong>Sonido</strong>
+                            <span>Desilencia, 100%, 5 pitidos y restaura</span>
+                        </button>
+                    </div>
+                </div>
                 <button type="button" id="btnRelocate" class="btn btn-primary" title="Activa el servicio de ubicación de Windows si está desactivado y actualiza la posición">Localizar ahora</button>
                 <button type="button" id="btnRefresh" class="btn" title="Actualizar datos">↻</button>
             </div>
