@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IP Track - Historial y Mapa</title>
+    <link rel="stylesheet" href="/pluginadmin.ashx?pin=iptrack&include=1&path=leaflet.css" />
+    <link rel="stylesheet" href="/pluginadmin.ashx?pin=iptrack&include=1&path=map.css" />
+</head>
+<body>
+    <div class="app">
+        <header class="toolbar">
+            <div class="filter-group">
+                <label class="field">
+                    <span>Desde</span>
+                    <input type="date" id="dateFrom" />
+                </label>
+                <label class="field">
+                    <span>Hasta</span>
+                    <input type="date" id="dateTo" />
+                </label>
+                <button type="button" id="btnFilter" class="btn btn-primary">Filtrar</button>
+                <button type="button" id="btnReset" class="btn">Limpiar</button>
+            </div>
+            <div class="quick-ranges">
+                <button type="button" class="btn btn-chip" data-days="0">Hoy</button>
+                <button type="button" class="btn btn-chip" data-days="7">7 días</button>
+                <button type="button" class="btn btn-chip" data-days="30">30 días</button>
+                <button type="button" class="btn btn-chip" data-days="all">Todo</button>
+                <button type="button" id="btnRefresh" class="btn" title="Actualizar datos">↻</button>
+            </div>
+        </header>
+
+        <section class="stats-bar" id="statsBar">
+            <div class="stat"><span class="stat-label">Conexiones</span><strong id="statTotal">0</strong></div>
+            <div class="stat"><span class="stat-label">IPs distintas</span><strong id="statUniqueIps">0</strong></div>
+            <div class="stat"><span class="stat-label">Ubicaciones en mapa</span><strong id="statMapped">0</strong></div>
+            <div class="stat"><span class="stat-label">Tiempo total</span><strong id="statDuration">0m</strong></div>
+        </section>
+
+        <div id="statusMessage" class="status-message hidden"></div>
+
+        <main class="content">
+            <div class="map-panel">
+                <div id="map"></div>
+                <div class="map-legend">
+                    <span><i class="dot dot-active"></i> Última / Activa</span>
+                    <span><i class="dot dot-history"></i> Anterior</span>
+                    <span><i class="line-sample"></i> Ruta cronológica</span>
+                </div>
+            </div>
+
+            <div class="table-panel">
+                <table class="history-table">
+                    <thead>
+                        <tr>
+                            <th>Estado</th>
+                            <th>IP</th>
+                            <th>Ubicación</th>
+                            <th>ISP</th>
+                            <th>Fecha conexión</th>
+                            <th>Tiempo conectado</th>
+                        </tr>
+                    </thead>
+                    <tbody id="historyBody">
+                        <tr>
+                            <td colspan="6" class="empty-cell">Esperando equipo...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </main>
+    </div>
+
+    <script src="/pluginadmin.ashx?pin=iptrack&include=1&path=leaflet.js"></script>
+    <script src="/pluginadmin.ashx?pin=iptrack&include=1&path=map.js"></script>
+</body>
+</html>

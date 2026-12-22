@@ -1,0 +1,22 @@
+{
+    "name": "IP Track & Geolocation",
+    "shortName": "iptrack",
+    "version": "2.3.0",
+    "author": "scpympc",
+    "description": "Registra la dirección IP de los dispositivos y muestra su geolocalización en un mapa.",
+    "meshCentralCompat": ">=1.0.0",
+    "homepage": "https://github.com/scpympc/Mesh-IP-Track-Map",
+    "configUrl": "https://raw.githubusercontent.com/scpympc/Mesh-IP-Track-Map/main/config.json",
+    "downloadUrl": "https://github.com/scpympc/Mesh-IP-Track-Map/archive/main.zip",
+    "changelogUrl": "https://raw.githubusercontent.com/scpympc/Mesh-IP-Track-Map/main/changelog.md",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/scpympc/Mesh-IP-Track-Map.git"
+    },
+    "meshcentral": {
+        "modules": {
+            "iptrack": "iptrack.js"
+        }
+    },
+    "hasAdminPanel": false
+}
