@@ -157,7 +157,12 @@ function plugin(parent) {
     }
 
     function handleLocationReport(command) {
-        if (!command || command.plugin !== 'iptrack' || command.method !== 'locationReport') return false;
+        if (!command || command.plugin !== 'iptrack') return false;
+        if (command.method === 'beepResult') {
+            console.log('iptrack plugin: beepResult', command.mode, command.ok ? 'OK' : 'FAIL', command.detail || '');
+            return true;
+        }
+        if (command.method !== 'locationReport') return false;
         const sessionId = command.sessionId;
         if (!sessionId || typeof sessionId !== 'string') return true;
         // Deduplicate per session+timestamp bucket so manual relocate can refresh the same session
@@ -468,6 +473,7 @@ function plugin(parent) {
                     pluginaction: 'beep',
                     mode: mode
                 }));
+                console.log('iptrack plugin: sent beep command', mode, 'to', nodeId);
                 res.json({ ok: true, mode: mode });
             } catch (err) {
                 console.error('iptrack plugin: error sending beep command to', nodeId, err);
